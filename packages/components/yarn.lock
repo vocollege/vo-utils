@@ -722,10 +722,10 @@
     "@ucast/js" "^3.0.0"
     "@ucast/mongo" "^2.4.0"
 
-"@vocollege/app@^0.0.175":
-  version "0.0.175"
-  resolved "https://registry.npmjs.org/@vocollege/app/-/app-0.0.175.tgz"
-  integrity sha512-Ddhg16vLofLu60scCuGsDvbPX9sIzFes5m4Z9tI7gO5bn9RcDIPa/hR7bCmdPWUXv/Nde1wuagQ6Qq5AsJ0yiw==
+"@vocollege/app@^0.0.176":
+  version "0.0.176"
+  resolved "https://registry.npmjs.org/@vocollege/app/-/app-0.0.176.tgz"
+  integrity sha512-ZyZU6kR+5wIooQr622DWHnhtdSQlqG1/gET+edUvXW3lR1ryu1lBg6mHozRDZPMm6jB0VQS4L1bzo5NT/vuAxw==
 
 "@vocollege/theme@^0.0.34":
   version "0.0.34"
