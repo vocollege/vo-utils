@@ -1,5 +1,5 @@
 // Vendors.
-import React, { useState, useReducer, useEffect, useRef } from "react";
+import React, { useState, useReducer, useEffect, useRef, useMemo } from "react";
 import {
   Paper,
   Box,
@@ -65,7 +65,9 @@ import { getError } from "@vocollege/app/dist/modules/VoHelpers";
 
 const useStylesLayout = makeStyles(() => stylesLayout);
 
-let typingTimer: { [key: string]: number } = {};
+import { useFormAutosave } from "./useFormAutosave";
+import AutosaveStatus from "./AutosaveStatus";
+import { documentOperation } from "./documentOperations";
 
 const Form: React.FC<FormProps> = (props) => {
   const {
@@ -96,20 +98,37 @@ const Form: React.FC<FormProps> = (props) => {
     refetchQueries,
     autosave,
     autosaveInterval = 2000,
+    autosaveFields,
+    disableWhileSaving,
+    autosaveReadOnlyDrafts,
+    onSaveReceipt,
+    autosaveKey,
+    onAutosaveComplete,
   } = props;
   const classes = useStyles();
   useStylesLayout();
   const params = urlParams || useParams<any>();
   const [currentTab, setTab] = useState(0);
-  const autosaveTimeout = useRef(null);
-  const saveTypeRef = useRef(null);
+  const saveTypeRef = useRef<string | null>(null);
   const isMutating = useRef(false);
   const modelExists = useRef(false);
-  const modelIdRef = useRef<number | string | null>(
-    initialState?.[primaryField || "id"] ?? null
-  );
-  const [state, dispatch] = useReducer(reducer, initialState);
-  const [, forceUpdate] = useReducer((x) => x + 1, 0);
+  const modelIdRef = useRef<number | string | null>(initialState?.[primaryField || "id"] ?? null);
+  const [state, stateDispatch] = useReducer(reducer, initialState);
+  const valuesRef = useRef(initialState);
+  const autosaveController = useRef<any>(null);
+  const [savePending, setSavePending] = useState(false);
+  const editingFrozen = useRef(false);
+  const [confirmedValues, setConfirmedValues] = useState<any>(null);
+  const [baseline, setBaseline] = useState<any>(null);
+  const baselineRef = useRef(false);
+  const [isCancelPending, setIsCancelPending] = useState(false);
+  const dispatch = (action: any) => {
+    valuesRef.current = reducer(valuesRef.current, action);
+    stateDispatch(action);
+    if (autosave && action.field && (!autosaveFields || autosaveFields.includes(action.field))) {
+      autosaveController.current?.change(valuesRef.current);
+    }
+  };
 
   const {
     handleSubmit,
@@ -121,100 +140,18 @@ const Form: React.FC<FormProps> = (props) => {
     reset,
     formState,
     getValues,
-    watch,
   } = useForm({
     mode: "onTouched",
   });
-  const watchForm = watch();
 
   const { isDirty, isValid, errors } = formState;
   const hasErrors = Object.keys(errors).length > 0;
 
-  const clearAutosave = () => {
-    if (autosaveTimeout.current) {
-      clearTimeout(autosaveTimeout.current);
-      autosaveTimeout.current = null;
-    }
+  const onMutationCompleted = (data: any, baseLabel: string) => {
+    modelExists.current = true;
+    handleCompleted(data, saveTypeRef.current === "submit" && labels.submitted ? labels.submitted : baseLabel);
   };
-
-  const handleAutosave = () => {
-    if (!hasErrors && isDirty) {
-      handleSave("autosave");
-      forceUpdate();
-      clearAutosave();
-    }
-  };
-
-  // Methods
-  const initiateAutosave = () => {
-    if (!autosave) {
-      return;
-    }
-    clearAutosave();
-    autosaveTimeout.current = setTimeout(handleAutosave, autosaveInterval);
-  };
-
-  const onMutationUpdate = async (cache, { data: savedData }) => {
-    if (autosave) {
-      const mutationModel = Object.values(savedData || {}).find(
-        (value: any) => value && typeof value === "object" && "id" in value
-      ) as { id?: number | string } | undefined;
-      const id = mutationModel?.id;
-
-      if (id !== undefined && id !== null) {
-        cache.writeQuery({
-          query: operations.update || fakeMutation,
-          variables: { id },
-          data: savedData,
-        });
-      }
-
-      await reset(getValues(), { keepIsValid: true, keepErrors: true });
-      await trigger();
-    }
-  };
-
-  const onMutationCompleted = async (data: any, baseLabel: string) => {
-    let label = baseLabel;
-    if (
-      saveTypeRef.current &&
-      saveTypeRef.current === "submit" &&
-      labels.submitted
-    ) {
-      label = labels.submitted;
-    }
-    if (!modelExists.current) {
-      modelExists.current = true;
-    }
-    if (autosave) {
-      const mutationModel = Object.values(data || {}).find(
-        (value: any) => value && typeof value === "object" && "id" in value
-      ) as { id?: number | string } | undefined;
-      if (mutationModel?.id !== undefined && mutationModel?.id !== null) {
-        const id = mutationModel.id;
-        modelIdRef.current = id;
-        dispatch({ field: "id", value: id });
-        setValue("id" as const, id, {
-          shouldValidate: true,
-          shouldDirty: false,
-        });
-      }
-
-      const valuesAfterSave = {
-        ...getValues(),
-        [primaryField || "id"]:
-          mutationModel?.id ?? modelIdRef.current ?? getValues("id"),
-      };
-      await reset(valuesAfterSave, { keepIsValid: true, keepErrors: true });
-      await trigger();
-    }
-    handleCompleted(data, label);
-  };
-
-  const onSubmit = () => {
-    clearAutosave();
-    handleSave("submit");
-  };
+  const onSubmit = () => handleSave("submit");
 
   const enableSaveButton = () => {
     if (hasErrors) {
@@ -244,19 +181,19 @@ const Form: React.FC<FormProps> = (props) => {
     }
   };
 
-  const handleCancel = () => {
-    if (autosave && isValid && isDirty) {
-      handleSave("autosave");
+  const handleCancel = async () => {
+    if (isCancelPending || editingFrozen.current) return;
+    if (autosave) {
+      setIsCancelPending(true);
+      try { await autosaveController.current.flush("autosave"); }
+      catch { setIsCancelPending(false); return; }
+      setIsCancelPending(false);
     }
-    if (onCancel) {
-      onCancel(state);
-    } else {
-      redirect();
-    }
+    if (onCancel) onCancel(valuesRef.current);
+    else redirect();
   };
 
-  const getInputValues = (customCategory: null | string = null) => {
-    const formValues = getValues();
+  const getInputValues = (customCategory: null | string = null, snapshot = valuesRef.current) => {
     const values: { [key: string]: any } = {};
     tabs.forEach((tab: FormTabProps) => {
       tab.fields
@@ -273,11 +210,11 @@ const Form: React.FC<FormProps> = (props) => {
             fieldName = fieldParts[1];
           }
 
-          let value = state[field.name];
-          if (state[field.name] && field.type === "entity_field") {
+          let value = snapshot[field.name];
+          if (snapshot[field.name] && field.type === "entity_field") {
             value = {
-              id: state[field.name].id,
-              type: state[field.name].type || "",
+              id: snapshot[field.name].id,
+              type: snapshot[field.name].type || "",
             };
           }
 
@@ -301,92 +238,56 @@ const Form: React.FC<FormProps> = (props) => {
     }
   };
 
-  const handleSave = (saveType?: string) => {
-    isMutating.current = true;
-
-    // Merge state and react-hook-form(rhf) values
-    // prefer rhf value if different, since it may
-    // be updated before state
-    let values = getInputValues();
-
-    // @note This logic overrides the values from getInputValues() (state) with values
-    // from react-hook-form, which causes already "cleaned up" values (ex from "entity_field") to be overridden.
-    // Look at VC-445
-    // for (let [key, value] of Object.entries(getValues())) {
-    //   if (value === undefined) continue;
-    //   if (values.hasOwnProperty(key) && values[key] !== value) {
-    //     values[key] = value;
-    //   }
-    // }
-
-    let variables: { [key: string]: any } = {
-      input: values,
-    };
-
-    if (!saveType) {
-      saveType = "save";
-    }
-    saveTypeRef.current = saveType;
-
-    // Find custom data categories.
-    let customCategoryFields = Object.keys(state).filter(
-      (field: string) => field.indexOf(".") > -1
-    );
-    if (customCategoryFields.length > 0) {
-      customCategoryFields?.map((field: string) => {
-        let fieldParts = field.split(".");
-        variables[fieldParts[0]] = getInputValues(fieldParts[0]);
-      });
-    }
-
-    if (onSave) {
-      variables = onSave(variables, saveTypeRef.current);
-    }
-
-    if (!isCreateNew()) {
-      if (autosave) {
-        const modelId =
-          modelIdRef.current ??
-          getValues(`${primaryField || "id"}` as const) ??
-          state[primaryField || "id"];
-        if (
-          modelId === undefined ||
-          modelId === null ||
-          modelId === 0 ||
-          modelId === "0"
-        ) {
-          return;
-        }
-        variables[primaryField || "id"] = modelId;
-      } else {
-        variables[primaryField || "id"] = state[primaryField || "id"];
-      }
-      update({
-        variables: variables,
-      });
-    } else {
-      create({
-        variables: variables,
-      });
-    }
+  const prepareSave = (snapshot: any, mode: string) => {
+    let variables: any = {input: getInputValues(null, snapshot)};
+    Object.keys(snapshot).filter(field => field.includes(".")).forEach(field => {
+      const category = field.split(".")[0];
+      const input = getInputValues(category, snapshot);
+      if (Object.keys(input).length) variables[category] = input;
+    });
+    return onSave ? onSave(variables, mode) : variables;
   };
+
+  async function handleSave(saveType = "save") {
+    // Respect the caller's lock even for keyboard/programmatic submission.
+    if (toolbarProps?.options?.saveButton?.disabled) return;
+    if (autosave) {
+      if (editingFrozen.current) return;
+      if (disableWhileSaving) { editingFrozen.current = true; setSavePending(true); }
+      try {
+        const receipt = await autosaveController.current.flush(saveType, valuesRef.current);
+        if (saveType !== "autosave") {
+          toast.success(saveType === "submit" ? labels.submitted || labels.updated : labels.updated || labels.created);
+          onComplete?.(receipt?.result || data, saveType);
+        }
+      } catch { /* The independent controller preserves the draft and renders the error. */ }
+      finally { editingFrozen.current = false; setSavePending(false); }
+      return;
+    }
+    if (isMutating.current) return;
+    isMutating.current = true;
+    saveTypeRef.current = saveType;
+    try {
+      const variables = prepareSave(valuesRef.current, saveType);
+      if (isCreateNew()) await create({variables});
+      else await update({variables: {...variables, [primaryField || "id"]: valuesRef.current[primaryField || "id"]}});
+    } catch { /* Apollo reports mutation errors through handleError. */ }
+    finally { isMutating.current = false; }
+  }
 
   const handleChangeCustomField = (
     name: string,
     value: any,
     onChange: FormField["onChange"]
   ) => {
-    clearTimeout(typingTimer[name]);
     dispatch({ field: name, value });
     if (onChange) {
       onChange(value, data);
     }
-    typingTimer[name] = window.setTimeout(async () => {
       setValue(`${name}` as const, value, {
         shouldValidate: true,
         shouldDirty: true,
       });
-    }, 300);
   };
 
   const handleChange = (
@@ -399,13 +300,10 @@ const Form: React.FC<FormProps> = (props) => {
     if (onChange) {
       onChange(newValue, data);
     }
-    clearTimeout(typingTimer[name]);
-    typingTimer[name] = window.setTimeout(async () => {
       setValue(`${name}` as const, newValue, {
         shouldValidate: true,
         shouldDirty: true,
       });
-    }, 300);
   };
 
   const handleSelectChange = (e: any, onChange: FormField["onChange"]) => {
@@ -448,17 +346,15 @@ const Form: React.FC<FormProps> = (props) => {
     field: string,
     onChange: FormField["onChange"]
   ) => {
-    clearTimeout(typingTimer[field]);
     dispatch({ field: field, value: content });
     if (onChange) {
       onChange(content, data);
     }
-    typingTimer[field] = window.setTimeout(async () => {
-      setValue(`${field}` as const, content, {
-        shouldValidate: true,
-        shouldDirty: true,
-      });
-    }, 300);
+    // Register dirty state before a following Save/Cancel click can close the form.
+    setValue(`${field}` as const, content, {
+      shouldValidate: true,
+      shouldDirty: true,
+    });
   };
 
   const handleContentListChange = (
@@ -467,17 +363,14 @@ const Form: React.FC<FormProps> = (props) => {
     fieldParams: any,
     onChange: FormField["onChange"]
   ) => {
-    clearTimeout(typingTimer[field]);
     dispatch({ field: field, value: items });
     if (onChange) {
       onChange(items, data);
     }
-    typingTimer[field] = window.setTimeout(async () => {
       setValue(`${field}` as const, items, {
         shouldValidate: true,
         shouldDirty: true,
       });
-    }, 300);
   };
 
   const handleAutocompleteChange = (
@@ -489,12 +382,10 @@ const Form: React.FC<FormProps> = (props) => {
     if (onChange) {
       onChange(value, data);
     }
-    typingTimer[field] = window.setTimeout(async () => {
       setValue(`${field}` as const, value, {
         shouldValidate: true,
         shouldDirty: true,
       });
-    }, 300);
   };
 
   const handleContentListReset = (field: string) => {
@@ -506,14 +397,11 @@ const Form: React.FC<FormProps> = (props) => {
     field: string,
     onChange: FormField["onChange"]
   ) => {
-    clearTimeout(typingTimer[field]);
     dispatch({ field: field, value: items });
     if (onChange) {
       onChange(items, data);
     }
-    typingTimer[field] = window.setTimeout(async () => {
       setValue(`${field}` as const, items, { shouldDirty: true });
-    }, 300);
   };
 
   const handleSortableTreeChangeReset = (field: string) => {
@@ -525,17 +413,14 @@ const Form: React.FC<FormProps> = (props) => {
     value: string,
     onChange: FormField["onChange"]
   ) => {
-    clearTimeout(typingTimer[field]);
     dispatch({ field: field, value: value });
     if (onChange) {
       onChange(value, data);
     }
-    typingTimer[field] = window.setTimeout(() => {
       setValue(`${field}` as const, value, {
         shouldValidate: true,
         shouldDirty: true,
       });
-    }, 300);
   };
 
   const handleChangeEntity = (
@@ -691,6 +576,8 @@ const Form: React.FC<FormProps> = (props) => {
   };
 
   const getField = (field: FormField) => {
+    if (field.disabledWhen) field = {...field, params:{...field.params,
+      disabled: !!field.params?.disabled || field.disabledWhen(state)}};
     let visible = true;
 
     if (field.params?.dependency) {
@@ -738,6 +625,7 @@ const Form: React.FC<FormProps> = (props) => {
     let format = "";
 
     let runOnChange = (func: any, ...args: any[]) => {
+      if (editingFrozen.current || field.params?.disabled) return;
       func(...args);
       if (field.hasOwnProperty("triggers")) {
         trigger(field.triggers);
@@ -820,7 +708,7 @@ const Form: React.FC<FormProps> = (props) => {
             onChange={(e) => runOnChange(handleCheckChange, e, field)}
             label={field.label}
             name={field.name}
-            disabled={field.params?.disabled}
+            disabled={savePending || field.params?.disabled}
             helperText={field?.params?.helperText || ""}
           />
         );
@@ -838,7 +726,7 @@ const Form: React.FC<FormProps> = (props) => {
             }
             editorSettings={field.params?.editorSettings}
             label={field.label}
-            disabled={field.params?.disabled}
+            disabled={savePending || field.params?.disabled}
           />
         );
       case "content_list":
@@ -1223,6 +1111,7 @@ const Form: React.FC<FormProps> = (props) => {
   };
 
   const handleTriggerChange = (vc: ValueChangeProps) => {
+    if (editingFrozen.current) return;
     const value = vc.getNewValue(getValues(`${vc.name}` as const));
     dispatch({ field: vc.name, value: value });
     setValue(`${vc.name}` as const, value, {
@@ -1231,43 +1120,17 @@ const Form: React.FC<FormProps> = (props) => {
     });
   };
 
-  const handleCompleted = async (data: any, message = "") => {
-    if (saveTypeRef.current && saveTypeRef.current !== "autosave") {
-      toast.success(message, { autoClose: getToastAutoCloseTime(message) });
-    }
-
-    if (onComplete) {
-      onComplete(data, saveTypeRef.current);
-    } else if (!autosave) {
-      redirect({ refetch: true });
-    }
-
+  const handleCompleted = (data: any, message = "") => {
+    toast.success(message, {autoClose: getToastAutoCloseTime(message)});
+    if (onComplete) onComplete(data, saveTypeRef.current);
+    else redirect({refetch: true});
     saveTypeRef.current = null;
-    setTimeout(() => (isMutating.current = false), 100);
-    await trigger();
   };
-
   const handleError = (error: any) => {
     setValidationError(error.graphQLErrors);
-    let errorMessages = getError(error);
-    if (errorMessages.fields) {
-      Object.keys(errorMessages.fields).forEach((field: string) => {
-        let message =
-          errorMessages?.fields && errorMessages.fields[field]
-            ? errorMessages.fields[field].join(" | ")
-            : null;
-
-        if (message) {
-          toast.error(message, {
-            autoClose: getToastAutoCloseTime(message),
-          });
-        }
-      });
-    } else {
-      toast.error(errorMessages.message, {
-        autoClose: getToastAutoCloseTime(error.message),
-      });
-    }
+    const message = getError(error).message || error.message;
+    toast.error(message);
+    saveTypeRef.current = null;
   };
 
   const getOperation = () => {
@@ -1277,6 +1140,7 @@ const Form: React.FC<FormProps> = (props) => {
   };
 
   const setData = async (data: any, useDispatch = true) => {
+    if (autosave && baselineRef.current) return;
     let mergedData: { [key: string]: any } = {};
     Object.keys(initialState)?.map((field: any) => {
       if (field.indexOf(".") > -1) {
@@ -1300,11 +1164,15 @@ const Form: React.FC<FormProps> = (props) => {
         }
       } else {
         mergedData[field] =
-          typeof data[operations.category][field] !== undefined
+          data[operations.category][field] !== undefined
             ? data[operations.category][field]
             : initialState[field];
       }
     });
+    // Keep the loaded baseline when sync is disabled: lock state may settle
+    // after the initial render and enable autosave for the same document.
+    if (autosave) baselineRef.current = true;
+    setBaseline({values: mergedData, revision: data[operations.category]?.documentRevision ?? null});
     if (useDispatch) {
       dispatch({
         item: mergedData,
@@ -1331,6 +1199,13 @@ const Form: React.FC<FormProps> = (props) => {
     return queryVariables;
   };
 
+  // Locking a document disables sync, but must not replace its watched query
+  // or reactivate fetching and unmount the already displayed form.
+  const documentQueryRef = useRef(!!autosave || !!autosaveKey);
+  if (autosave) documentQueryRef.current = true;
+  const documentQuery = documentQueryRef.current;
+  const queryOperation = useMemo(() => documentQuery ? documentOperation(getOperation(), false, operations.category) : getOperation(), [documentQuery, operations.get, operations.getOnCreate]);
+
   // API
   const [
     loadQuery,
@@ -1341,10 +1216,10 @@ const Form: React.FC<FormProps> = (props) => {
       loading: queryLoading,
       // refetch,
     },
-  ] = useLazyQuery(getOperation(), {
+  ] = useLazyQuery(queryOperation, {
     client: client || undefined,
-    fetchPolicy: "cache-and-network",
-    nextFetchPolicy: autosave ? "standby" : "cache-first",
+    fetchPolicy: documentQuery ? "network-only" : "cache-and-network",
+    nextFetchPolicy: documentQuery ? "standby" : "cache-first",
     errorPolicy: "all",
   });
 
@@ -1361,7 +1236,6 @@ const Form: React.FC<FormProps> = (props) => {
   const [update, { loading: updateLoading }] = useMutation(
     operations.update || fakeMutation,
     {
-      update: onMutationUpdate,
       client: client || undefined,
       onError: handleError,
       onCompleted: (data: any) => onMutationCompleted(data, labels.updated),
@@ -1369,53 +1243,34 @@ const Form: React.FC<FormProps> = (props) => {
     }
   );
 
-  // Effects.
-  // useEffect(() => {
-  //   let callLoadQuery = !queryCalled;
-  //   if (isCreateNew()) {
-  //     if (operations) {
-  //       callLoadQuery = typeof operations.getOnCreate !== "undefined" || false;
-  //     }
-  //   }
-
-  //   if (callLoadQuery) {
-  //     if (!initialData) {
-  //       loadQuery({
-  //         variables: getQueryVariables(),
-  //       });
-  //     }
-  //   }
-
-  //   // operations.category = validigGoals
-  //   // data.validigGoal = [{}]
-  //   // data.validigAllGoals = [{}]
-  //   // data.tags = [{}]
-
-  //   // @TODO Property initialData should maybe be removed..?
-  //   // Ensure that all uses of Form.tsx pass data into initialState.
-  //   if (initialData) {
-  //     setData(initialData);
-  //   }
-
-  //   if (initialState) {
-  //     let iData = {};
-  //     iData[operations.category] = initialState;
-  //     setData(iData, false);
-  //   }
-
-  //   // eslint-disable-next-line react-hooks/exhaustive-deps
-  //   return () => {
-  //     if (autosaveTimeout.current) {
-  //       clearTimeout(autosaveTimeout.current);
-  //     }
-  //   };
-  // }, []);
+  const sync = useFormAutosave({
+    enabled: !!autosave, readOnlyDrafts: !!autosaveReadOnlyDrafts, ready: !!baseline, initial: baseline?.values,
+    revision: baseline?.revision ?? null,
+    recordId: isCreateNew() ? null : modelIdRef.current ?? params[primaryField || "id"],
+    documentKey: autosaveKey || `${operations.category}:${params[primaryField || "id"] ?? "create"}:${typeof window === "undefined" ? "" : window.location.pathname + window.location.search}`,
+    primaryField, interval: autosaveInterval, client, operations,
+    prepare: prepareSave, validate: () => trigger(),
+    apply: value => {
+      const merged = {...valuesRef.current, ...value};
+      dispatch({item:merged}); reset(merged); void trigger();
+    },
+    onReceipt: (result, snapshot, id, mode) => {
+      modelExists.current = true; modelIdRef.current = id;
+      dispatch({item:{[primaryField || "id"]:id}});
+      setValue(primaryField || "id", id, {shouldDirty:false});
+      setConfirmedValues(snapshot);
+      onSaveReceipt?.(result);
+      if (mode === "autosave") onAutosaveComplete?.(result);
+    },
+  });
+  autosaveController.current = sync;
 
   // Effects.
   useEffect(() => {
     let callLoadQuery = !queryCalled;
     if (isCreateNew()) {
       reset(initialState);
+      if (!operations.getOnCreate) { baselineRef.current = !!autosave; setBaseline({values:initialState, revision:null}); }
       if (operations) {
         callLoadQuery = typeof operations.getOnCreate !== "undefined" || false;
       }
@@ -1435,24 +1290,11 @@ const Form: React.FC<FormProps> = (props) => {
   }, []);
 
   useEffect(() => {
-    if (isDirty) {
-      window.onbeforeunload = () => true;
-    } else {
-      window.onbeforeunload = null;
-    }
-    return () => {
-      window.onbeforeunload = null;
-    };
-  });
-
-  useEffect(() => {
-    if (isMutating.current) {
-      return;
-    }
-    if (autosave && isDirty && !hasErrors) {
-      initiateAutosave();
-    }
-  }, [watchForm]);
+    if (autosave || !isDirty) return;
+    const handler = (event: BeforeUnloadEvent) => {event.preventDefault(); event.returnValue = "";};
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [autosave, isDirty]);
 
   useEffect(() => {
     if (
@@ -1469,11 +1311,11 @@ const Form: React.FC<FormProps> = (props) => {
   useEffect(() => {
     if (onFormChange) {
       onFormChange({
-        isDirty,
+        isDirty: autosave ? sync.state.dirty : isDirty,
         isValid,
       });
     }
-  }, [isDirty, isValid]);
+  }, [isDirty, isValid, sync.state.dirty]);
 
   /*useEffect(() => {
     console.log("Form.tsx state:", state);
@@ -1541,36 +1383,13 @@ const Form: React.FC<FormProps> = (props) => {
             <FormToolbar
               {...toolbarProps}
               title={getPageTitle()}
-              onSave={async () => {
-                try {
-                  if (autosave && !isDirty) {
-                    const message = labels.updated;
-                    toast.success(message, {
-                      autoClose: getToastAutoCloseTime(message),
-                    });
-                    return;
-                  } else {
-                    await handleSubmit(
-                      () => {
-                        handleSave("save");
-                      },
-                      (e) => {
-                        console.error(
-                          "Form.tsx handleSubmit failed:",
-                          e,
-                          "values:",
-                          getValues()
-                        );
-                      }
-                    )();
-                  }
-                } catch (e) {
-                  console.error("Form.tsx handleSubmit unexpected error:", e);
-                }
-              }}
+              onSave={() => handleSubmit(() => handleSave("save"))()}
               onCancel={handleCancel}
               onSubmit={onSubmit}
-              loading={!autosave && (createLoading || updateLoading)}
+              loading={
+                savePending || isCancelPending ||
+                (!autosave && (createLoading || updateLoading))
+              }
               options={{
                 ...toolbarProps?.options,
                 saveButton: {
@@ -1592,6 +1411,23 @@ const Form: React.FC<FormProps> = (props) => {
             className={classesProp?.paper}
             classes={{ root: classesProp?.paperRoot }}
           >
+            {(autosave || autosaveReadOnlyDrafts) && (
+              <AutosaveStatus
+                {...sync}
+                readOnly={!!autosaveReadOnlyDrafts && !autosave}
+                manualChanges={!!autosave && !!baseline && !!autosaveFields && tabs.flatMap(tab => tab.fields).some(field =>
+                  !autosaveFields.includes(field.name) && !['custom', 'info'].includes(field.type) &&
+                  JSON.stringify(state[field.name]) !== JSON.stringify((confirmedValues || baseline.values)?.[field.name]))}
+                leave={onCancel ? () => {
+                  const current = autosaveController.current.state;
+                  if (current.localSaved && !current.storageError && current.dirty &&
+                      ["error", "offline", "conflict"].includes(current.status)) onCancel(valuesRef.current);
+                } : undefined}
+                fields={tabs.flatMap(tab => tab.fields)}
+                currentValue={baseline?.values}
+              />
+            )}
+          <fieldset disabled={savePending || (!!autosave && (!baseline || sync.state.status === "loading" || sync.state.status === "recovery"))} style={{border:0,padding:0,margin:0,minWidth:0}}>
             <Grid container spacing={4}>
               {tabs.length > 1 && (
                 <Grid item xs={12}>
@@ -1607,7 +1443,7 @@ const Form: React.FC<FormProps> = (props) => {
                 <FormViews currentTab={currentTab} setTab={setTab}>
                   {tabs?.map((tab: FormTabProps, index: number) => {
                     return (
-                      <Box key={index}>
+                      <Box key={tab.key}>
                         <Grid
                           container
                           spacing={3}
@@ -1622,7 +1458,7 @@ const Form: React.FC<FormProps> = (props) => {
                               return (
                                 fieldElement && (
                                   <Grid
-                                    key={fieldIndex}
+                                    key={field.name}
                                     className={clsx(classes.gridItem, {
                                       [classes.gridItemHidden]:
                                         field.type === "hidden",
@@ -1643,6 +1479,7 @@ const Form: React.FC<FormProps> = (props) => {
                 </FormViews>
               </Grid>
             </Grid>
+          </fieldset>
           </Paper>
         </form>
       )}
@@ -1650,4 +1487,9 @@ const Form: React.FC<FormProps> = (props) => {
   );
 };
 
-export default Form;
+const ScopedForm: React.FC<FormProps> = props => {
+  const routeParams = useParams<any>();
+  const identity = props.autosaveKey || `${props.operations.category}:${(props.urlParams || routeParams)[props.primaryField || "id"] || props.createParam || "create"}`;
+  return <Form key={identity} {...props} />;
+};
+export default ScopedForm;

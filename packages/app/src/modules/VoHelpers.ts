@@ -63,7 +63,9 @@ export const regexPatterns = {
   username: /(^[a-z]{3,})([\.]|[\_]|[\-]|[a-z]|[0-9]?)+$/,
   email: /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i,
   stringNonDigit: /^[^0-9]+$/,
-  password: /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&_-])[A-Za-z\d@$!%*?&_-]{12,}$/, // At least 12 characters, 1 uppercase, 1 lowercase, 1 digit and 1 special symbol.
+  // At least 12 characters, 1 uppercase, 1 lowercase, 1 digit and 1 special symbol.
+  // Allow Swedish letters and ASCII punctuation plus £, € and §; exclude whitespace and control characters.
+  password: /^(?=.*[a-zåäö])(?=.*[A-ZÅÄÖ])(?=.*\d)(?=.*[\x21-\x2F\x3A-\x40\x5B-\x60\x7B-\x7E£€§])[\x21-\x7E£€§åäöÅÄÖ]{12,}(?![\s\S])/,
   cleanName: /(^[a-z]{1,})(\w|-?)+$/,
   personalNumber: /^(\d{8})[-]\d{4}$/,
   orgnr: /^(\d{6})[-]\d{4}$/,

@@ -72,6 +72,18 @@ export interface FormProps extends FormNakedProps {
   refetchQueries?: MutationHookOptions["refetchQueries"];
   autosave?: boolean;
   autosaveInterval?: number;
+  /** Freeze editing during explicit Save/Submit (including rich text editors). */
+  disableWhileSaving?: boolean;
+  /** Read existing local drafts without starting autosave or allowing restoration. */
+  autosaveReadOnlyDrafts?: boolean;
+  /** Every confirmed document receipt, including intermediate manual-save receipts. */
+  onSaveReceipt?: (data: any) => void;
+  /** Field changes that trigger autosave. Every save sends the full model. Omit to trigger on all fields. */
+  autosaveFields?: string[];
+  /** Stable identity for one document, especially before its first create. */
+  autosaveKey?: string;
+  /** Background receipt notification; onComplete is reserved for explicit Save/Submit. */
+  onAutosaveComplete?: (data: any) => void;
 }
 
 export interface FormNakedProps {
@@ -117,6 +129,8 @@ export interface FormField {
     | "hidden"
     | "empty"
     | "custom";
+  /** Derive disabled state from current form values, including restored drafts. */
+  disabledWhen?: (values: any) => boolean;
   inputType?: string;
   required?: boolean;
   overrideValue?: any;

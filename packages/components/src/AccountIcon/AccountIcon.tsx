@@ -111,8 +111,12 @@ const AccountIcon: React.FC<AccountIconProps> = (props) => {
       }
       setLoading(true);
       if (!externalSession) {
-        await VoAuth.logout();
-        VoRouter.redirectToLogout();
+        try {
+          await VoAuth.logout();
+        } finally {
+          // A failed API logout must not prevent the normal web-session logout.
+          VoRouter.redirectToLogout();
+        }
       } else {
         setCallParams({
           action: "logout",

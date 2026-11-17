@@ -10,6 +10,8 @@ import VoConfig from "./VoConfig";
 import { VoTokenType } from "../global";
 import VoGroups from "./VoGroups";
 import JsCookies from "js-cookie";
+import { withRefreshLock } from "./RefreshLock";
+import { withRequestTimeout, isSessionExpiredError } from "./RequestTimeout";
 
 class VoAuth extends VoBase {
   state: string;
@@ -19,6 +21,10 @@ class VoAuth extends VoBase {
   ability: AnyMongoAbility;
   globalAbility: AnyMongoAbility;
   tokenRefreshTimeout: any;
+  private refreshPromise: Promise<any> | null = null;
+  private logoutPromise: Promise<boolean> | null = null;
+  private authFailurePromise: Promise<void> | null = null;
+  private sessionGeneration = 0;
 
   constructor(key: string) {
     super(key);
@@ -93,15 +99,32 @@ class VoAuth extends VoBase {
     return VoConfig.get.BASE_URL + "" + VoConfig.get.AUTH;
   }
 
-  logout() {
-    return new Promise(async (resolve, reject) => {
-      await VoApi.logout();
-      this.resetSession();
-      resolve(true);
-    });
+  logout(): Promise<boolean> {
+    if (this.logoutPromise) return this.logoutPromise;
+    // Invalidate a refresh already in flight before waiting for the server.
+    this.sessionGeneration++;
+    clearTimeout(this.tokenRefreshTimeout);
+    const pending = VoApi.logout().finally(() => this.resetSession());
+    this.logoutPromise = pending;
+    void pending.then(
+      () => { if (this.logoutPromise === pending) this.logoutPromise = null; },
+      () => { if (this.logoutPromise === pending) this.logoutPromise = null; }
+    );
+    return pending;
+  }
+
+  handleAuthFailure(error: any): Promise<void> {
+    if (!isSessionExpiredError(error)) return Promise.resolve();
+    if (!this.authFailurePromise) {
+      this.authFailurePromise = this.logout()
+        .catch(() => undefined)
+        .then(() => { VoRouter.redirectToLogout(); });
+    }
+    return this.authFailurePromise;
   }
 
   setSession(token: any, updateCookie = true) {
+    this.authFailurePromise = null;
     const { access_token, refresh_token, expires_in } = token;
 
     if (updateCookie) {
@@ -135,6 +158,12 @@ class VoAuth extends VoBase {
   }
 
   resetSession() {
+    this.sessionGeneration++;
+    clearTimeout(this.tokenRefreshTimeout);
+    JsCookies.remove(VoConfig.get.AUTH_STORAGE_EXPIRE_TOKEN || "", {
+      domain: VoConfig.get.AUTH_DOMAIN,
+      sameSite: "Lax",
+    });
     //console.log("Resetting session");
     const refreshTokenKey = VoConfig.get.AUTH_STORAGE_REFRESH_TOKEN || "";
     Helpers.localStorage.remove(refreshTokenKey);
@@ -157,30 +186,74 @@ class VoAuth extends VoBase {
     delete axios.defaults.headers.common["Authorization"];
   }
 
-  async refreshToken() {
-    try {
-      const token: any = this.getToken();
-      if (token?.refresh_token && token?.refresh_token !== "") {
-        let params = {
-          grant_type: "refresh_token",
-          refresh_token: token.refresh_token,
-          client_id: VoConfig.get.AUTH_CLIENT_ID,
-          client_secret: "",
-          scope: "",
-        };
-        const url = this.getUrl + "/token";
-        const response = await axios.post(url, params);
-        if (response) {
-          this.setSession(response.data);
-        }
-        return this.getToken();
-      } else {
-        throw new Error("Refresh token not found");
-      }
-    } catch (error) {
-      this.resetSession();
-      throw error;
+  refreshToken(failedAccessToken?: string): Promise<any> {
+    if (this.logoutPromise) {
+      return Promise.reject(Object.assign(new Error("Sessionen har avslutats."), { code: "AUTH_SESSION_EXPIRED" }));
     }
+    if (this.refreshPromise) return this.refreshPromise;
+    const token: any = this.getToken();
+    // A late response can refer to a token another request already replaced.
+    if (failedAccessToken && token?.access_token && token.access_token !== failedAccessToken) {
+      return Promise.resolve(token);
+    }
+    const generation = this.sessionGeneration;
+    const pending = withRefreshLock(
+      `vo-refresh:${VoConfig.get.AUTH_STORAGE_REFRESH_TOKEN}`,
+      async () => {
+        if (generation !== this.sessionGeneration || this.logoutPromise) {
+          throw Object.assign(new Error("Sessionen har avslutats."), { code: "AUTH_SESSION_EXPIRED" });
+        }
+        const current: any = this.getToken();
+        // Another tab may have renewed the shared cookie while we waited.
+        if (current?.refresh_token && current.refresh_token !== token?.refresh_token) {
+          this.setSession(current, false);
+          return current;
+        }
+        if (!current?.refresh_token) {
+          throw Object.assign(new Error("Sessionen har gått ut. Logga in igen."), { code: "AUTH_SESSION_EXPIRED" });
+        }
+        let response;
+        try {
+          response = await withRequestTimeout(
+            signal => axios.post(this.getUrl + "/token", {
+              grant_type: "refresh_token",
+              refresh_token: current.refresh_token,
+              client_id: VoConfig.get.AUTH_CLIENT_ID,
+              client_secret: "",
+              scope: "",
+            }, { signal, timeout: 15000 }),
+            15000,
+            "Inloggningen kunde inte förnyas i tid. Försök igen."
+          );
+        } catch (error) {
+          const renewed: any = this.getToken();
+          // Also tolerate older tabs that do not participate in the lock.
+          if (generation === this.sessionGeneration && !this.logoutPromise &&
+              renewed?.refresh_token && renewed.refresh_token !== current.refresh_token) {
+            this.setSession(renewed, false);
+            return renewed;
+          }
+          throw error;
+        }
+        const latest: any = this.getToken();
+        if (generation === this.sessionGeneration && !this.logoutPromise &&
+            latest?.refresh_token && latest.refresh_token !== current.refresh_token) {
+          this.setSession(latest, false);
+          return latest;
+        }
+        if (generation !== this.sessionGeneration || !latest?.refresh_token) {
+          throw Object.assign(new Error("Sessionen har ändrats."), { code: "AUTH_SESSION_EXPIRED" });
+        }
+        this.setSession(response.data);
+        return this.getToken();
+      }
+    );
+    this.refreshPromise = pending;
+    void pending.then(
+      () => { if (this.refreshPromise === pending) this.refreshPromise = null; },
+      () => { if (this.refreshPromise === pending) this.refreshPromise = null; }
+    );
+    return pending;
   }
 
   startTokenRefreshTimer() {
@@ -188,20 +261,10 @@ class VoAuth extends VoBase {
     if (!expiresAt) return;
 
     const expiresInMs = parseInt(expiresAt) - (new Date().getTime());
-    const refreshAt = expiresInMs - (30 * 1000); // 30 sec before expiration
+    const refreshAt = Math.max(1000, expiresInMs - 30000);
     clearTimeout(this.tokenRefreshTimeout);
-    this.tokenRefreshTimeout = setTimeout(async () => {
-      try {
-        const newToken = await this.refreshToken();
-        this.setSession(newToken);
-        this.startTokenRefreshTimer();
-      } catch (error) {
-        console.error("Token refresh failed:", error);
-        this.resetSession();
-        if (window.location.pathname !== "/login") {
-          window.location.href = "/login";
-        }
-      }
+    this.tokenRefreshTimeout = setTimeout(() => {
+      void this.refreshToken().catch(error => this.handleAuthFailure(error));
     }, refreshAt);
     //console.log("Setting token refresh timeout in: ", refreshAt);
   }
@@ -219,6 +282,7 @@ class VoAuth extends VoBase {
             "vo_organisation",
             VoConfig.get.AUTH_STORAGE_REFRESH_TOKEN,
             VoConfig.get.AUTH_STORAGE_ACCESS_TOKEN,
+            VoConfig.get.AUTH_STORAGE_EXPIRE_TOKEN,
           ].indexOf(cookieName) === -1
         ) {
           JsCookies.remove(cookieName);
@@ -230,7 +294,7 @@ class VoAuth extends VoBase {
       const token = this.getToken();
       if (token) {
         try {
-          this.setSession(token, forceLoad);
+          this.setSession(token, false);
           await this.loadUser(forceLoad);
           resolve(this.user);
         } catch (error) {

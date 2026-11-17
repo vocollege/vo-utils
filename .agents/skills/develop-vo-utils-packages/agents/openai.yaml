@@ -1,0 +1,4 @@
+interface:
+  display_name: "Develop VO Utils Packages"
+  short_description: "Build, test, link, and release shared packages"
+  default_prompt: "Use $develop-vo-utils-packages to change and validate a shared VO package."

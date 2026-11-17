@@ -7,20 +7,15 @@ import {
   from,
   split,
 } from "@apollo/client";
-import { onError } from "@apollo/client/link/error";
 // @ts-ignore apollo-upload-client v18 publishes this as an exported ESM module without bundled declarations.
 import createUploadLink from "apollo-upload-client/createUploadLink.mjs";
 import VoAuth from "../VoAuth";
-import VoRouter from "../VoRouter";
+import { requestTimeoutLink } from "./RequestTimeoutLink";
 import VoGroups from "../VoGroups";
 import VoConfig from "../VoConfig";
 import { localStorage } from "../VoHelpers";
 import { GeneralObject } from "../../global";
 
-async function redirect() {
-  await VoAuth.logout();
-  VoRouter.redirectToLogout();
-}
 
 class GraphClient {
   static createGraphClient(
@@ -70,6 +65,7 @@ class GraphClient {
         },
       }),
       link: from([
+        requestTimeoutLink(params.requestTimeoutMs ?? (uploadLink ? 120000 : 45000)),
         links.errorLink,
         links.authLink,
         links.omitTypenameLink,
@@ -82,49 +78,56 @@ class GraphClient {
   static getGraphClientLinks(params: GeneralObject = {}) {
     // Create an errorLink to handle errors, e.g. when the token has expired
     // and has to be renewed. This works as an interceptor for GraphQL calls.
-    const errorLink = onError(
-      ({ graphQLErrors, networkError, operation, forward }) => {
-        if (graphQLErrors)
-          for (let err of graphQLErrors) {
-            switch (err.message) {
-              case "Unauthenticated.":
-                return new Observable((observer) => {
-                  VoAuth.refreshToken()
-                    .then((token: any) => {
-                      const oldHeaders = operation.getContext().headers;
-                      operation.setContext({
-                        headers: {
-                          ...oldHeaders,
-                          Authorization: token
-                            ? `${token.token_type} ${token.access_token}`
-                            : "",
-                        },
-                      });
-                      const subscriber = {
-                        next: observer.next.bind(observer),
-                        error: observer.error.bind(observer),
-                        complete: observer.complete.bind(observer),
-                      };
-                      forward(operation).subscribe(subscriber);
-                    })
-                    .catch((error: any) => {
-                      console.error(error);
-                      redirect();
-                    });
-                });
+    // Own the retry subscription: older supported Apollo versions do not
+    // unsubscribe the observable returned by onError when its caller cancels.
+    const errorLink = new ApolloLink((operation, forward) => new Observable(observer => {
+      let active = true;
+      let subscription: any;
+      let refreshing = false;
+      const refresh = () => {
+        refreshing = true;
+        const failedToken = String(operation.getContext().headers?.Authorization || "").replace(/^Bearer /, "");
+        VoAuth.refreshToken(failedToken).then((token: any) => {
+          if (!active) return;
+          refreshing = false;
+          operation.setContext({ headers: {
+            ...operation.getContext().headers,
+            Authorization: `Bearer ${token.access_token}`,
+          } });
+          start(true);
+        }).catch(error => {
+          if (!active) return;
+          observer.error(error);
+          void VoAuth.handleAuthFailure(error);
+        });
+      };
+      const start = (retried = false) => {
+        subscription = forward(operation).subscribe({
+          next: result => {
+            if (!active) return;
+            if (!retried && result.errors?.some(error => error.message === "Unauthenticated.")) {
+              refresh();
+            } else {
+              observer.next(result);
             }
-          }
-        if (networkError) {
-          console.log(`[Network error]: ${networkError}`);
-
-          // @TODO Handle network error, e.g. through @apollo/client/link/retry
-
-          // if ("statusCode" in networkError && networkError.statusCode === 403) {
-          //   redirect();
-          // }
-        }
-      }
-    );
+          },
+          error: error => {
+            if (!active) return;
+            if (!retried && error?.result?.errors?.some((item: any) => item.message === "Unauthenticated.")) {
+              refresh();
+            } else {
+              observer.error(error);
+            }
+          },
+          complete: () => { if (active && !refreshing) observer.complete(); },
+        });
+      };
+      start();
+      return () => {
+        active = false;
+        subscription?.unsubscribe();
+      };
+    }));
 
     // Create authLink that ensures that all calls include
     // the access token.

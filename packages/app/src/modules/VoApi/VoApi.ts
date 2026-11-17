@@ -7,6 +7,7 @@ import VoBase from "../VoBase";
 import VoConfig from "../VoConfig";
 import { GeneralObject } from "../../global";
 import { localStorage } from "../VoHelpers";
+import { withRequestTimeout } from "../RequestTimeout";
 
 class VoApi extends VoBase {
   graphqlClient: any;
@@ -55,7 +56,11 @@ class VoApi extends VoBase {
       // present in a HTTP-only cookie.
       // @TODO But Laravel session logout doesn't seem to work on this call,
       // why we need to call VoRouter.redirectToLogout() afterwards.
-      await axios.get(apiUrl);
+      await withRequestTimeout(
+        signal => axios.get(apiUrl, { signal, timeout: 10000 }),
+        10000,
+        "Utloggningen kunde inte bekräftas i tid."
+      );
 
       return true;
     } catch (error) {

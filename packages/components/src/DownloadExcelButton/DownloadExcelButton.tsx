@@ -1,60 +1,47 @@
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useState, useRef } from "react";
 import Box from "@mui/material/Box";
 import Fab from "@mui/material/Fab";
 import FileDownloadIcon from "@mui/icons-material/FileDownload";
-import { Workbook, AddWorksheetOptions, Column } from "exceljs";
+import { Workbook, AddWorksheetOptions } from "exceljs";
 import { saveAs } from "file-saver";
 import { toast } from "react-toastify";
-import { useLazyQuery } from "@apollo/client";
-import { gql } from "@apollo/client";
+import { useApolloClient } from "@apollo/client";
 // Custom.
-import { DownloadExcelButtonProps, Sheet, SheetRow } from "./global";
+import { DownloadExcelButtonProps, Sheet } from "./global";
 import I18n from "@vocollege/app/dist/modules/Services/I18n";
-
-const EMPTY_QUERY = gql`
-  query {
-    __typename
-  }
-`;
 
 const DownloadExcelButton: React.FC<DownloadExcelButtonProps> = (props) => {
   const { filename, sheets, query, queryProps, sx, handleExcelQueryData} = props;
-  const [workbook, setWorkbook] = useState<Workbook | null>(null);
-  const [loadData, {called, loading, data, error: queryError}] = useLazyQuery(query || EMPTY_QUERY, {variables: queryProps});
-  const useQueryData = useMemo(() => { return !!query; }, [query]);
+  const client = useApolloClient();
+  const [loading, setLoading] = useState(false);
+  const pending = useRef(false);
 
-  // Methods.
-
-  const handleDownload = () => {
+  const handleClick = async () => {
+    if (pending.current) return;
+    pending.current = true;
+    setLoading(true);
     try {
-      if (!workbook) {
-        return;
+      let exportSheets = sheets;
+      if (query) {
+        // Every export must reach the backend, including identical repeat exports.
+        const result = await client.query({query, variables: queryProps, fetchPolicy: "no-cache", errorPolicy: "none"});
+        exportSheets = handleExcelQueryData ? handleExcelQueryData(result.data) : result.data;
       }
-      workbook.xlsx.writeBuffer().then(function (data) {
-        var blob = new Blob([data], {
-          type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        });
-        saveAs(blob, filename);
-      });
-    } catch (error: any) {
-      console.error(error);
+      if (!exportSheets?.length) return;
+      const workbook = createWorkbook(exportSheets);
+      const data = await workbook.xlsx.writeBuffer();
+      saveAs(new Blob([data], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      }), filename);
+    } catch {
+      toast.error("Exporten kunde inte skapas. Försök igen.");
+    } finally {
+      pending.current = false;
+      setLoading(false);
     }
-  };
-
-  const handleClick = () => {
-    if (useQueryData) {
-      loadData();
-    } else {
-      handleDownload();
-    }
-  
   };
 
   const createWorkbook = (sheets) => {
-    if (!sheets) {
-      console.error("No sheets to create workbook from");
-      return;
-    }
     const newWorkbook = new Workbook();
 
     sheets.map((v: Sheet) => {
@@ -82,37 +69,10 @@ const DownloadExcelButton: React.FC<DownloadExcelButtonProps> = (props) => {
       column03.alignment = { horizontal: "right", vertical: "top" };
     });
 
-    setWorkbook(newWorkbook);
+    return newWorkbook;
   };
 
-  // Effects.
-
-  useEffect(() => {
-    if (sheets) createWorkbook(sheets);
-  }, [sheets]);
-
-  useEffect(() => {
-    if (data && useQueryData) {
-      createWorkbook(handleExcelQueryData ? handleExcelQueryData(data) : data);
-    }
-  }, [data, useQueryData, handleExcelQueryData]);
-
-  useEffect(() => {
-    if (useQueryData && workbook && data) {
-      handleDownload();
-    }
-  }, [workbook, data]);
-
-
-  useEffect(() => {
-    if (queryError) {
-      toast.error(queryError.message, {autoClose: 20000});
-    }
-  }, [queryError]);
-
-  if (!workbook && !useQueryData) {
-    return <></>;
-  }
+  if (!query && !sheets) return <></>;
 
   return (
     <Box>

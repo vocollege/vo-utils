@@ -12,3 +12,5 @@ export * from "./modules/VoHelpers";
 export * from "./modules/Services";
 export * from "./global";
 export default VoApp;
+
+export * from "./modules/DocumentSync";
