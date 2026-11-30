@@ -40,6 +40,8 @@ class GraphClient {
     return new ApolloClient({
       cache: new InMemoryCache({
         typePolicies: {
+          // A signer's printed name belongs to the document field, even when the author has the same user ID.
+          CertDocumentUser: { keyFields: false },
           Education: {
             keyFields: (object, context) => {
               if (!object.hasOwnProperty("pivot")) {
