@@ -9,12 +9,16 @@ Add permissions to the owning complete catalogue. The current complete seeders
 must be made idempotent before they can be safely rerun.
 
 ## Project Purpose
-`vo-utils` contains three shared npm packages used across all VO-College frontend projects.
+`vo-utils` contains shared npm packages used by VO-College frontend projects.
 
 Packages in this repository:
 - `packages/app`: shared logic (for example authentication and app-level utilities)
 - `packages/components`: shared React UI components (for example forms/buttons)
-- `packages/theme`: shared MUI theme definitions
+- `packages/theme`: existing MUI 5 theme
+- `packages/design-tokens`: framework-independent brand values
+- `packages/theme-modern`: MUI 9 prerelease of `@vocollege/theme`
+
+For `design-tokens` and `theme-modern`, use the isolated `npm pack` workflow in [README.md](README.md#shared-design-packages). The yalc build instructions below apply to the legacy packages.
 
 ## Build and Local yalc Workflow
 `build.sh` builds one package and, after a successful build, runs

@@ -7,6 +7,7 @@ import FileManager from "../index";
 import {
   GET_PORTFOLIOS,
   GET_FOLDER_ELEMENTS,
+  GET_FOLDER_ELEMENTS_WITH_IMAGE_FOCUS,
   CREATE_PORTFOLIO,
   UPDATE_PORTFOLIO,
   DELETE_PORTFOLIO,
@@ -48,7 +49,7 @@ const FileManagerDialog: React.FC<FileManagerDialogProps> = (props) => {
     switch (element.__typename) {
       case "Portfolio":
         setPortfolioId(element.id);
-        setOperation(GET_FOLDER_ELEMENTS);
+        setOperation(props.includeImageFocus ? GET_FOLDER_ELEMENTS_WITH_IMAGE_FOCUS : GET_FOLDER_ELEMENTS);
         setCategory("folderElements");
         break;
       case "Folder":

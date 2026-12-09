@@ -18,6 +18,7 @@ import styleFormats from "./settings/styleFormats";
 import formats from "./settings/formats";
 import linkClassList from "./settings/linkClassList";
 import { useStyles } from "./styles";
+import InlineImageFocusDialog from "./InlineImageFocusDialog";
 
 interface EditorProps {
   value: string;
@@ -28,6 +29,7 @@ interface EditorProps {
   };
   label?: string;
   disabled?: boolean;
+  enableImagePlacementFocus?: boolean;
 }
 
 // Create a stylesheet from stylesGlobal.
@@ -41,6 +43,7 @@ const Editor: React.FC<EditorProps> = (props) => {
   //   null
   // );
   const [openFileManager, setOpenFileManager] = useState(false);
+  const [focusTarget, setFocusTarget] = useState<{ editor: TinyMCEEditorClass; image: HTMLImageElement } | null>(null);
   const [openEntityPicker, setOpenEntityPicker] = useState(false);
   const [filePickerParams, setFilePickerParams] = useState<{
     [key: string]: any;
@@ -130,10 +133,40 @@ const Editor: React.FC<EditorProps> = (props) => {
           valid_elements: "*[*]",
           image_title: true,
           ...editorSettings,
+          setup: (editor) => {
+            editorSettings.setup?.(editor);
+            if (!props.enableImagePlacementFocus) return;
+            editor.ui.registry.addButton("voimagefocus", {
+              text: "Fokuspunkt",
+              tooltip: "Välj fokuspunkt för den här bilden",
+              onAction: () => {
+                const node = editor.selection.getNode();
+                if (node.nodeName === "IMG") setFocusTarget({ editor, image: node as HTMLImageElement });
+              },
+            });
+            editor.ui.registry.addContextToolbar("voimagefocustoolbar", {
+              predicate: node => node.nodeName === "IMG" && !node.hasAttribute("data-mce-object"),
+              items: "voimagefocus", position: "node", scope: "node",
+            });
+          },
         }}
         onEditorChange={handleEditorChange}
         disabled={disabled}
       />
+      {focusTarget && <InlineImageFocusDialog image={focusTarget.image}
+        onClose={() => setFocusTarget(null)}
+        onApply={(point) => {
+          const { editor, image } = focusTarget;
+          if (editor.getBody().contains(image)) {
+            editor.undoManager.transact(() => {
+              editor.dom.setAttrib(image, "data-vo-focus",
+                point ? `${Math.round(point.x * 100)},${Math.round(point.y * 100)}` : "inherit");
+            });
+            editor.nodeChanged();
+            onChange(editor.getContent());
+          }
+          setFocusTarget(null);
+        }} />}
       <FileManagerDialog
         open={openFileManager}
         title={I18n.get.docs.label.selectFile}

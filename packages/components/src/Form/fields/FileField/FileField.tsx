@@ -13,6 +13,8 @@ import clsx from "clsx";
 
 // Custom.
 
+import ImageFocusEditor from "@/FileManager/Forms/ImageFocusEditor";
+import { ImageFocalPoint } from "@/FileManager/global";
 import FileManagerFileFormDirectUpload from "@/FileManager/Forms/FileManagerFileFormDirectUpload";
 import FileManagerDialog from "@/FileManager/Dialog";
 import { useStyles } from "./styles";
@@ -48,6 +50,7 @@ const FileField: React.FC<FileFieldProps> = (props) => {
   const classesForm = useStylesForm();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [files, setFiles] = useState<FileManagerFolderElement[]>([]);
+  const [focusFile, setFocusFile] = useState<string | null>(null);
   const confirm = useConfirm();
 
   const [deleteFileMutation, { loading: deleteFileLoading }] = useMutation(
@@ -60,16 +63,28 @@ const FileField: React.FC<FileFieldProps> = (props) => {
   // Methods.
 
   const handleChange = (elements: FileManagerFolderElement[]) => {
-    let newFiles;
-    if (!multiple) {
-      newFiles = elements;
-    } else {
-      newFiles = files?.concat(elements);
-    }
+    setFocusFile(null);
+    const selected = props.enableImagePlacementFocus ? elements.map(element => {
+      const current = files.find(file => file.id === element.id);
+      return {
+        ...element,
+        placement_focal_point: current?.placement_focal_point ?? null,
+        placementFocusEdited: current ? current.placementFocusEdited : true,
+      };
+    }) : elements;
+    const newFiles = multiple ? files.concat(selected) : selected;
     setFiles(newFiles);
     if (onChange) {
       onChange(newFiles);
     }
+  };
+
+  const changePlacement = (id: string, point: ImageFocalPoint | null) => {
+    const next = files.map(file => file.id === id
+      ? { ...file, placement_focal_point: point, placementFocusEdited: true }
+      : file);
+    setFiles(next);
+    onChange?.(next);
   };
 
   const handleClear = async () => {
@@ -232,10 +247,23 @@ const FileField: React.FC<FileFieldProps> = (props) => {
               >
                 <CloudDownloadIcon />
               </IconButton>
+              {props.enableImagePlacementFocus && file.url && /^image\/(jpeg|png|webp)$/i.test(file.filetype) && (
+                <Button size="small" type="button" disabled={disabled}
+                  aria-expanded={focusFile === file.id}
+                  onClick={() => setFocusFile(focusFile === file.id ? null : file.id)}>
+                  {focusFile === file.id ? "Stäng fokuspunkt" : "Fokuspunkt för innehållet"}
+                </Button>
+              )}
             </div>
+            {focusFile === file.id && (
+              <ImageFocusEditor src={file.url} title={file.title}
+                point={file.placement_focal_point} inheritedPoint={file.focal_point ?? null}
+                onChange={point => changePlacement(file.id, point)} />
+            )}
           </React.Fragment>
         ))}
       <FileManagerDialog
+        includeImageFocus={props.enableImagePlacementFocus}
         open={!directUpload && dialogOpen}
         title={I18n.get.docs.label.selectFile}
         onChange={handleChange}

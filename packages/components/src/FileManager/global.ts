@@ -3,7 +3,13 @@ import { DocumentNode, ApolloClient } from "@apollo/client";
 import { SvgIconProps } from "@mui/material";
 import { FormField } from "@/Form/global";
 
+export interface ImageFocalPoint {
+  x: number;
+  y: number;
+}
+
 export interface FileManagerProps {
+  enableImageFocus?: boolean;
   className?: string;
   classes?: {
     toolbar?: string;
@@ -120,6 +126,9 @@ export interface FileManagerFolder {
 }
 
 export interface FileManagerFile {
+  placement_focal_point?: ImageFocalPoint | null;
+  placementFocusEdited?: boolean;
+  focal_point?: ImageFocalPoint | null;
   __typename?: string;
   id: string;
   portfolio_id: string;
@@ -178,6 +187,7 @@ export interface FileManagerAction {
 }
 
 export interface FileManagerFormProps {
+  enableImageFocus?: boolean;
   title?: string;
   portfolio?: FileManagerPortfolio | null;
   // path?: FileManagerBreacrumb[];
@@ -256,6 +266,7 @@ export interface FileManagerHeaderProps {
 }
 
 export interface FileManagerDialogProps {
+  includeImageFocus?: boolean;
   open: boolean;
   className?: string;
   title?: string;

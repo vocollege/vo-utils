@@ -18,6 +18,8 @@ import VoConfig from "@vocollege/app/dist/modules/VoConfig";
 import I18n from "@vocollege/app/dist/modules/Services/I18n";
 import { getBucket } from "../FileManagerHelper";
 import Switch from "@/Switch";
+import ImageFocusEditor from "./ImageFocusEditor";
+import { ImageFocalPoint } from "../global";
 
 let typingTimer: number;
 
@@ -43,6 +45,7 @@ const FileManagerForm: React.FC<FileManagerFormProps> = (props) => {
   const { isDirty, errors } = formState;
   const [state, dispatch] = useReducer(reducer, initialState);
   const [loading, setLoading] = useState(false);
+  const [focusChange, setFocusChange] = useState<ImageFocalPoint | null | undefined>();
   // const [uploadProgress, setUploadProgress] = useState(0);
 
   // Methods.
@@ -77,6 +80,8 @@ const FileManagerForm: React.FC<FileManagerFormProps> = (props) => {
   };
 
   const handleFileChange = (file: any, name: string) => {
+    if (!file) return;
+    if (props.enableImageFocus) setFocusChange(null);
     dispatch({
       value: {
         filename: file.name,
@@ -135,6 +140,9 @@ const FileManagerForm: React.FC<FileManagerFormProps> = (props) => {
     // Delete values handled outside "input".
     delete variables.input.id;
     delete variables.input.file;
+    if (props.enableImageFocus && focusChange !== undefined) {
+      variables.input.focal_point = focusChange;
+    }
 
     let bucket = portfolio ? getBucket(portfolio) : "";
 
@@ -325,6 +333,7 @@ const FileManagerForm: React.FC<FileManagerFormProps> = (props) => {
 
   useEffect(() => {
     if (open) {
+      setFocusChange(undefined);
       let newValues: { [key: string]: any } = {};
       Object.keys(state).forEach((key: any) => {
         if (editElement && editElement.hasOwnProperty(key)) {
@@ -348,6 +357,8 @@ const FileManagerForm: React.FC<FileManagerFormProps> = (props) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
+  const showImageFocus = props.enableImageFocus && /^image\/(jpeg|png|webp)$/i.test(state.filetype);
+
   return (
     <EditDialog
       open={open}
@@ -357,7 +368,8 @@ const FileManagerForm: React.FC<FileManagerFormProps> = (props) => {
       onConfirm={handleSubmit(handleSave)}
       onCancel={onCancel}
       loading={loading || createLoading || updateLoading}
-      saveDisabled={!isDirty}
+      saveDisabled={!isDirty && focusChange === undefined}
+      dialogProps={showImageFocus ? { open, fullWidth: true, maxWidth: "md", PaperProps: { sx: { width: "min(900px, 100%)" } } } : undefined}
     >
       <Grid container spacing={2}>
         {fields &&
@@ -368,6 +380,17 @@ const FileManagerForm: React.FC<FileManagerFormProps> = (props) => {
               </Grid>
             );
           })}
+        {open && showImageFocus && (
+          <Grid item xs={12}>
+            <ImageFocusEditor
+              file={state.file}
+              src={editElement?.url}
+              title={state.title || state.filename}
+              point={focusChange === undefined ? editElement?.focal_point : focusChange}
+              onChange={setFocusChange}
+            />
+          </Grid>
+        )}
       </Grid>
     </EditDialog>
   );

@@ -31,6 +31,7 @@ import {
   FileManagerFolderForm,
   FileManagerFileForm,
 } from "./Forms";
+import { isDiskPublic } from "./FileManagerHelper";
 import { useStyles } from "./styles";
 import { fakeMutation } from "@vocollege/app";
 import VoLoader from "../VoLoader";
@@ -398,6 +399,7 @@ const FileManager: React.FC<FileManagerProps> = (props) => {
             editElement={state.editElement}
           />
           <FileManagerFileForm
+            enableImageFocus={props.enableImageFocus && !!getModel("portfolio") && isDiskPublic(getModel("portfolio"))}
             portfolio={getModel("portfolio")}
             folder={getModel("folder")}
             operations={{

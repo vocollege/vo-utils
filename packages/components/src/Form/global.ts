@@ -25,6 +25,7 @@ export interface TabPanelProps {
 }
 
 export interface FormProps extends FormNakedProps {
+  enableImagePlacementFocus?: boolean;
   labels: {
     loading?: string;
     create?: string;
@@ -398,6 +399,7 @@ export interface TagsFieldItem {
 }
 
 export interface FileFieldProps {
+  enableImagePlacementFocus?: boolean;
   title?: string;
   label?: string;
   value?: FileManagerFolderElement[];

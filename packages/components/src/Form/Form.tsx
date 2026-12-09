@@ -67,6 +67,7 @@ const useStylesLayout = makeStyles(() => stylesLayout);
 
 import { useFormAutosave } from "./useFormAutosave";
 import AutosaveStatus from "./AutosaveStatus";
+import { imagePlacementOperation, imagePlacementInput } from "./imagePlacement";
 import { documentOperation } from "./documentOperations";
 
 const Form: React.FC<FormProps> = (props) => {
@@ -218,6 +219,9 @@ const Form: React.FC<FormProps> = (props) => {
             };
           }
 
+          if (props.enableImagePlacementFocus && fieldName === "images" && field.type === "file_field" && Array.isArray(value)) {
+            value = value.map(imagePlacementInput);
+          }
           values[fieldName] = value;
         });
     });
@@ -715,6 +719,7 @@ const Form: React.FC<FormProps> = (props) => {
       case "editor":
         return (
           <Editor
+            enableImagePlacementFocus={props.enableImagePlacementFocus}
             value={state[field.name]}
             onChange={(content: any) =>
               runOnChange(
@@ -939,6 +944,7 @@ const Form: React.FC<FormProps> = (props) => {
       case "file_field":
         return (
           <FileField
+            enableImagePlacementFocus={props.enableImagePlacementFocus && field.name === "images"}
             label={field.label}
             value={state[field.name]}
             required={field?.required}
@@ -1205,7 +1211,11 @@ const Form: React.FC<FormProps> = (props) => {
   const documentQueryRef = useRef(!!autosave || !!autosaveKey);
   if (autosave) documentQueryRef.current = true;
   const documentQuery = documentQueryRef.current;
-  const queryOperation = useMemo(() => documentQuery ? documentOperation(getOperation(), false, operations.category) : getOperation(), [documentQuery, operations.get, operations.getOnCreate]);
+  const queryOperation = useMemo(() => {
+    let query = getOperation();
+    if (props.enableImagePlacementFocus) query = imagePlacementOperation(query);
+    return documentQuery ? documentOperation(query, false, operations.category) : query;
+  }, [documentQuery, operations.category, operations.get, operations.getOnCreate, props.enableImagePlacementFocus]);
 
   // API
   const [
@@ -1219,8 +1229,8 @@ const Form: React.FC<FormProps> = (props) => {
     },
   ] = useLazyQuery(queryOperation, {
     client: client || undefined,
-    fetchPolicy: documentQuery ? "network-only" : "cache-and-network",
-    nextFetchPolicy: documentQuery ? "standby" : "cache-first",
+    fetchPolicy: props.enableImagePlacementFocus ? "no-cache" : documentQuery ? "network-only" : "cache-and-network",
+    nextFetchPolicy: props.enableImagePlacementFocus ? "no-cache" : documentQuery ? "standby" : "cache-first",
     errorPolicy: "all",
   });
 

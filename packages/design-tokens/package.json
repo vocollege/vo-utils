@@ -1,0 +1,19 @@
+{
+  "name": "@vocollege/design-tokens",
+  "version": "1.1.0",
+  "description": "Framework-independent VO-College brand colors and typography.",
+  "license": "ISC",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js"
+    }
+  },
+  "types": "./index.d.ts",
+  "files": [
+    "index.js",
+    "index.d.ts"
+  ],
+  "sideEffects": false
+}

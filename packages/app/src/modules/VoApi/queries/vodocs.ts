@@ -44,8 +44,8 @@ export const GET_PORTFOLIOS = gql`
   }
 `;
 
-export const GET_FOLDER_ELEMENTS = gql`
-  query FolderElements(
+const folderElements = (withImageFocus: boolean) => gql`
+  query ${withImageFocus ? "FolderElementsWithImageFocus" : "FolderElements"}(
     $portfolio_id: ID
     $folder_id: ID
     $search: String
@@ -114,6 +114,7 @@ export const GET_FOLDER_ELEMENTS = gql`
           created_at
           updated_at
           url
+          ${withImageFocus ? "focal_point { x y }" : ""}
           previewUrl
           type
         }
@@ -121,3 +122,6 @@ export const GET_FOLDER_ELEMENTS = gql`
     }
   }
 `;
+
+export const GET_FOLDER_ELEMENTS = folderElements(false);
+export const GET_FOLDER_ELEMENTS_WITH_IMAGE_FOCUS = folderElements(true);
