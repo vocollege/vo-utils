@@ -45,9 +45,11 @@ export interface EnhancedTableProps {
   onDelete?: (data: any) => void;
   enableSearch?: boolean;
   filters?: EnhancedTableFilter[];
+  resetPageOnQueryChange?: boolean;
   onDataChange?: (data: any) => void;
   actionButtonIsDisabled?: (action: string, row?: GeneralObject) => boolean;
   excelQuery?: DocumentNode | undefined;
+  showExcelDownload?: (filters: EnhancedTableSelectedFilter[]) => boolean;
   excelQueryProps?: any;
   excelDownloadFilename?: string;
   handleExcelQueryData?: (data: any) => Sheet[] | null;

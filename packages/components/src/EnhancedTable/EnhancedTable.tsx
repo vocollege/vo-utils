@@ -61,7 +61,9 @@ const EnhancedTable: React.FC<EnhancedTableProps> = (props) => {
     filters,
     onDataChange,
     actionButtonIsDisabled,
+    resetPageOnQueryChange,
     excelQuery,
+    showExcelDownload,
     excelQueryProps,
     excelDownloadFilename,
     handleExcelQueryData,
@@ -163,11 +165,11 @@ const EnhancedTable: React.FC<EnhancedTableProps> = (props) => {
   };
 
   const handleSearch = (searchTerm: string) => {
-    dispatch({ key: "search", values: searchTerm });
+    dispatch({ values: { search: searchTerm, ...(resetPageOnQueryChange && { page: 0 }) } });
   };
 
   const handleFiltersChange = (filters: EnhancedTableSelectedFilter[]) => {
-    dispatch({ key: "filters", values: filters });
+    dispatch({ values: { filters, ...(resetPageOnQueryChange && { page: 0 }) } });
   };
 
   // Api.
@@ -247,14 +249,14 @@ const EnhancedTable: React.FC<EnhancedTableProps> = (props) => {
 
   useEffect(() => {
     if (queryData) {
+      const result = queryData[operations.category];
+      const total = result.paginatorInfo ? result.paginatorInfo.total : result.length;
+      const lastPage = Math.max(0, Math.ceil(total / state.limit) - 1);
       dispatch({
         values: {
-          data:
-            queryData[operations.category].data ||
-            queryData[operations.category],
-          total: queryData[operations.category].paginatorInfo
-            ? queryData[operations.category].paginatorInfo.total
-            : queryData[operations.category].length,
+          data: result.data || result,
+          total,
+          ...(resetPageOnQueryChange && state.page > lastPage && { page: lastPage }),
         },
       });
       onDataChange && onDataChange(queryData);
@@ -277,7 +279,7 @@ const EnhancedTable: React.FC<EnhancedTableProps> = (props) => {
           title={title}
           total={state.total}
           enableSearch={enableSearch}
-          excelQuery={excelQuery}
+          excelQuery={!showExcelDownload || showExcelDownload(state.filters) ? excelQuery : undefined}
           excelDownloadFilename={excelDownloadFilename}
           handleExcelQueryData={handleExcelQueryData}
           ExcelFiltersProps={excelFilters}
