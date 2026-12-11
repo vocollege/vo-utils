@@ -10,8 +10,9 @@ import { EntityPickerProps } from "@/Form/global";
 import I18n from "@vocollege/app/dist/modules/Services/I18n";
 import EntityPickerDialog from "./EntityPickerDialog";
 
-const EntityPicker: React.FC<EntityPickerProps> = (props) => {
+const Picker: React.FC<EntityPickerProps> = (props) => {
   const {
+    disabled = false,
     className,
     dialog = { open: false, types: [] },
     disableButtonLabel,
@@ -30,7 +31,7 @@ const EntityPicker: React.FC<EntityPickerProps> = (props) => {
   };
 
   const handleOpen = () => {
-    setOpen(true);
+    if (!disabled) setOpen(true);
   };
 
   return (
@@ -38,6 +39,7 @@ const EntityPicker: React.FC<EntityPickerProps> = (props) => {
       {disableButtonLabel && (
         <IconButton
           color={buttonColor || "success"}
+          disabled={disabled}
           onClick={handleOpen}
           size="small"
           title={buttonTitle || I18n.get.entities.label.search}
@@ -49,6 +51,7 @@ const EntityPicker: React.FC<EntityPickerProps> = (props) => {
         <Button
           variant="contained"
           color={buttonColor || "success"}
+          disabled={disabled}
           onClick={handleOpen}
           size="small"
           startIcon={
@@ -60,9 +63,13 @@ const EntityPicker: React.FC<EntityPickerProps> = (props) => {
           {buttonLabel || I18n.get.entities.label.search}
         </Button>
       )}
-      <EntityPickerDialog {...dialog} open={open} onClose={handleClose} />
+      <EntityPickerDialog {...dialog} open={open && !disabled} onClose={handleClose} />
     </div>
   );
 };
+
+// Locking unmounts the previous picker, including any queued open or close handler.
+const EntityPicker: React.FC<EntityPickerProps> = (props) =>
+  <Picker key={props.disabled ? "locked" : "editable"} {...props} />;
 
 export default EntityPicker;

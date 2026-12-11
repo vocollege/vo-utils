@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
-import { useLazyQuery } from "@apollo/client";
+import React, { useLayoutEffect, useRef, useState } from "react";
+import { useApolloClient } from "@apollo/client";
 import clsx from "clsx";
 import DialogTitle from "@mui/material/DialogTitle";
 import DialogContent from "@mui/material/DialogContent";
@@ -25,9 +25,7 @@ import { getTemporaryId } from "@vocollege/app";
 import VoTextField from "@/VoTextField";
 import I18n from "@vocollege/app/dist/modules/Services/I18n";
 
-let typingTimer: number;
-
-const EntityPickerDialog: React.FC<EntityPickerDialogProps> = (props) => {
+const OpenDialog: React.FC<EntityPickerDialogProps> = (props) => {
   const {
     onSelect,
     onClose,
@@ -44,44 +42,64 @@ const EntityPickerDialog: React.FC<EntityPickerDialogProps> = (props) => {
     DialogProps,
   } = props;
   const classes = useStyles();
-  const searchInput = useRef();
+  const searchInput = useRef<HTMLInputElement>(null);
+  const active = useRef(false);
+  const request = useRef(0);
+  const typingTimer = useRef<number>();
+  const apollo = useApolloClient(client);
   const [searchTerm, setSearchTerm] = useState("");
-  const [searchResults, setSearchResults] = useState<null | EntityPickerItem[]>(
-    []
-  );
+  const [searchResults, setSearchResults] = useState<EntityPickerItem[] | null>(null);
+  const [searchLoading, setSearchLoading] = useState(false);
+  // A row or add button from a previous render belongs to that exact search.
+  const displayedRequest = request.current;
 
-  // Methods.
+  const endSession = () => {
+    active.current = false;
+    window.clearTimeout(typingTimer.current);
+  };
 
-  const [searchItems, { loading: searchLoading, data: searchData }] =
-    useLazyQuery(query || SEARCH_CONTENT, {
-      fetchPolicy: "network-only",
-      // errorPolicy: "all",
-      client: client || undefined,
-      onError: (error) => {
-        toast.error(error.message, { autoClose: false });
-      },
-    });
+  useLayoutEffect(() => {
+    active.current = true;
+    const focusTimer = window.setTimeout(() => {
+      if (active.current) searchInput.current?.focus();
+    }, 300);
+    return () => {
+      endSession();
+      window.clearTimeout(focusTimer);
+      request.current++;
+    };
+  }, []);
 
-  const handleSearch = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const { value } = e.target;
+  const changeSearch = (value: string) => {
+    if (!active.current) return;
+    const version = ++request.current;
+    const current = () => active.current && request.current === version;
+    window.clearTimeout(typingTimer.current);
     setSearchResults(null);
+    setSearchLoading(false);
     setSearchTerm(value);
-    if (value && value !== "" && value.length > 2) {
-      clearTimeout(typingTimer);
-      typingTimer = window.setTimeout(async () => {
-        let newVariables: { [key: string]: any } = {
-          ...variables,
-          search: value,
-          types: types,
-        };
-        if (primaryField) {
-          newVariables.primaryField = primaryField;
-        }
-        searchItems({
-          variables: newVariables,
+    if (value.length <= 2) return;
+
+    typingTimer.current = window.setTimeout(async () => {
+      if (!current()) return;
+      setSearchLoading(true);
+      try {
+        const { data } = await apollo.query({
+          query: query || SEARCH_CONTENT,
+          variables: { ...variables, search: value, types, ...(primaryField && { primaryField }) },
+          fetchPolicy: "no-cache",
+          context: { queryDeduplication: false },
         });
-      }, 300);
-    }
+        if (current()) {
+          const items = category.split(".").reduce((node: any, key) => node?.[key], data);
+          setSearchResults(items || null);
+        }
+      } catch (error) {
+        if (current()) toast.error((error as Error).message, { autoClose: false });
+      } finally {
+        if (current()) setSearchLoading(false);
+      }
+    }, 300);
   };
 
   const getType = (item: EntityPickerItem) => {
@@ -130,9 +148,11 @@ const EntityPickerDialog: React.FC<EntityPickerDialogProps> = (props) => {
     });
   };
 
-  const clearSearch = () => {
-    setSearchResults(null);
-    setSearchTerm("");
+  const close = () => {
+    if (active.current && onClose) {
+      endSession();
+      onClose();
+    }
   };
 
   const canBeAdded = () => {
@@ -147,12 +167,11 @@ const EntityPickerDialog: React.FC<EntityPickerDialogProps> = (props) => {
   };
 
   const selectItem = (item: EntityPickerItem) => {
-    if (onSelect) {
-      onSelect(item);
-    }
-    if (onClose) {
-      onClose();
-    }
+    if (!active.current || request.current !== displayedRequest) return;
+    // Invalidate before calling consumer code, including a synchronous reopen.
+    if (onClose) endSession();
+    onSelect?.(item);
+    onClose?.();
   };
 
   const getTitle = (item: any) => {
@@ -162,38 +181,12 @@ const EntityPickerDialog: React.FC<EntityPickerDialogProps> = (props) => {
     return item.title || "";
   };
 
-  // Effects.
-
-  useEffect(() => {
-    if (searchData) {
-      let data = category
-        .split(".")
-        .reduce((o: any, i) => o && o[i], searchData);
-      if (data) {
-        setSearchResults(data);
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchData]);
-
-  useEffect(() => {
-    if (open) {
-      clearSearch();
-      setTimeout(() => {
-        if (searchInput.current) {
-          // @ts-ignore: Unreachable code error
-          searchInput.current?.focus();
-        }
-      }, 300);
-    }
-  }, [open]);
-
   return (
     <Dialog
       classes={{ paper: classes.dialogPaper }}
       {...DialogProps}
       open={open}
-      onClose={onClose}
+      onClose={close}
     >
       <DialogTitle classes={{ root: classes.dialogTitleRoot }}>
         <Typography
@@ -203,7 +196,7 @@ const EntityPickerDialog: React.FC<EntityPickerDialogProps> = (props) => {
         >
           {I18n.get.entities.label.search}
         </Typography>
-        <IconButton aria-label="close" onClick={onClose} size="large">
+        <IconButton aria-label="close" onClick={close} size="large">
           <CloseIcon />
         </IconButton>
       </DialogTitle>
@@ -221,7 +214,7 @@ const EntityPickerDialog: React.FC<EntityPickerDialogProps> = (props) => {
             name="entity_picker_field"
             label={I18n.get.entities.label.search}
             value={searchTerm}
-            onChange={handleSearch}
+            onChange={(event) => changeSearch(event.target.value)}
             variant="filled"
             fullWidth
             type="text"
@@ -245,7 +238,7 @@ const EntityPickerDialog: React.FC<EntityPickerDialogProps> = (props) => {
             <IconButton
               className={classes.clearButton}
               aria-label="clear search field"
-              onClick={() => clearSearch()}
+              onClick={() => changeSearch("")}
               size="large"
             >
               <CloseIcon />
@@ -303,5 +296,9 @@ const EntityPickerDialog: React.FC<EntityPickerDialogProps> = (props) => {
     </Dialog>
   );
 };
+
+// A close/reopen creates a distinct session even for the same search and field.
+const EntityPickerDialog: React.FC<EntityPickerDialogProps> = (props) =>
+  props.open ? <OpenDialog {...props} /> : null;
 
 export default EntityPickerDialog;

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import Button from "@mui/material/Button";
 import IconButton from "@mui/material/IconButton";
 import CloseIcon from "@mui/icons-material/Close";
@@ -13,6 +13,7 @@ import I18n from "@vocollege/app/dist/modules/Services/I18n";
 
 const EntityField: React.FC<EntityFieldProps> = (props) => {
   const {
+    disabled = false,
     name,
     label,
     value,
@@ -32,15 +33,21 @@ const EntityField: React.FC<EntityFieldProps> = (props) => {
   const classes = useStyles();
   const [fieldValue, setFieldValue] = useState<any>("");
 
+  // Handlers retained across a lock/unlock must never edit the newly unlocked field.
+  const editing = useMemo(() => ({ allowed: false }), [disabled]);
+  useLayoutEffect(() => {
+    editing.allowed = !disabled;
+    return () => { editing.allowed = false; };
+  }, [editing, disabled]);
+
   // Methods.
 
   const handleSelect = (item: EntityPickerItem) => {
-    if (onChange) {
-      onChange(item);
-    }
+    if (editing.allowed) (dialog?.onSelect || onChange)?.(item);
   };
 
   const resetField = () => {
+    if (!editing.allowed) return;
     setFieldValue("");
     if (onReset) {
       onReset();
@@ -64,6 +71,8 @@ const EntityField: React.FC<EntityFieldProps> = (props) => {
         let title = newValue[titleField] || newValue.title;
         setFieldValue(`${newValue.id} - ${title} - ${type}`);
       }
+    } else {
+      setFieldValue("");
     }
   };
 
@@ -71,10 +80,10 @@ const EntityField: React.FC<EntityFieldProps> = (props) => {
 
   useEffect(() => {
     setValue(value);
-  }, [value]);
+  }, [value, disabled]);
 
   useEffect(() => {
-    if (overrideValue) {
+    if (editing.allowed && overrideValue) {
       setValue(overrideValue);
       if (onChange) {
         onChange(overrideValue);
@@ -102,6 +111,7 @@ const EntityField: React.FC<EntityFieldProps> = (props) => {
         {value && (
           <IconButton
             className={classes.resetButton}
+            disabled={disabled}
             aria-label="clear entity field"
             onClick={() => resetField()}
             size="large"
@@ -116,17 +126,19 @@ const EntityField: React.FC<EntityFieldProps> = (props) => {
             variant="contained"
             color="success"
             startIcon={<AddIcon />}
-            onClick={() => createCallback()}
+            disabled={disabled}
+            onClick={() => { if (editing.allowed) createCallback(); }}
             size="small"
           >
             {createCallbackLabel || I18n.get.actions.create}
           </Button>
         )}
         <EntityPicker
+          disabled={disabled}
           className={classes.button}
           dialog={{
-            onSelect: handleSelect,
             ...dialog,
+            onSelect: handleSelect,
             // types: types,
             // primaryField: primaryField,
             open: false,

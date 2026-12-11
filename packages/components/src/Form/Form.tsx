@@ -806,6 +806,7 @@ const Form: React.FC<FormProps> = (props) => {
       case "entity_field":
         return (
           <EntityField
+            disabled={savePending || field.params?.disabled}
             name={field.name}
             label={field.label}
             value={state[field.name]}

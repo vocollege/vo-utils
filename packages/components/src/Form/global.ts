@@ -307,6 +307,7 @@ export interface EntityPickerItemFields {
 }
 
 export interface EntityPickerProps {
+  disabled?: boolean;
   className?: string;
   dialog?: EntityPickerDialogProps;
   disableButtonLabel?: boolean;
@@ -362,6 +363,7 @@ export interface EntityPickerItem {
 }
 
 export interface EntityFieldProps {
+  disabled?: boolean;
   name?: string;
   label?: string;
   value?: any;
