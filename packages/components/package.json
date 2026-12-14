@@ -1,9 +1,10 @@
 {
   "name": "@vocollege/components",
-  "version": "0.0.248",
+  "version": "0.0.249",
   "description": "",
   "main": "dist/index.js",
   "scripts": {
+    "prepublishOnly": "npm run build",
     "clean": "rimraf dist",
     "build": "patch-package && yarn run clean && ttsc --build",
     "copy-images": "copyfiles -f src/VoLogo/images/*.svg dist/VoLogo/images",
@@ -35,7 +36,7 @@
     "@types/react-dom": "^18.0.11",
     "@types/react-transition-group": "4.4.5",
     "@types/tinymce": "^4.6.5",
-    "@vocollege/app": "0.0.188",
+    "@vocollege/app": "0.0.190",
     "@vocollege/theme": "0.0.35",
     "axios": "^1.7.1",
     "clsx": "^1.2.1",
